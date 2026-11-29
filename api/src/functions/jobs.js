@@ -131,6 +131,23 @@ app.http('jobsUpdate', {
         } else {
           keep('installation', 'fittersNotes');
           keep('serviceCall', 'notes');
+          // Each install's type, Office Installation Summary and item counts are written by the office
+          // only. A fitter's save carries the whole record from their phone, so a copy from before the
+          // office typed them would erase them; whatever is stored for that install wins.
+          const priorInstalls = before.tabs.installation && before.tabs.installation.bookings;
+          const nowInstalls = body.tabs.installation && body.tabs.installation.bookings;
+          if (Array.isArray(priorInstalls) && Array.isArray(nowInstalls)) {
+            const priorById = new Map(priorInstalls.map((b) => [b.id, b]));
+            body.tabs.installation.bookings = nowInstalls.map((b) => {
+              const prior = priorById.get(b.id);
+              if (!prior) return b;
+              const out = { ...b };
+              for (const f of ['summary', 'counts', 'material']) {
+                if (prior[f] === undefined) delete out[f]; else out[f] = prior[f];
+              }
+              return out;
+            });
+          }
         }
       }
 

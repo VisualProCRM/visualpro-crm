@@ -1905,10 +1905,23 @@ const CardDetailModal = ({record,customers,jobs,onSave,onSaveCustomer,onDelete,o
               const open=next.filter(b=>!b.completed&&b.date).sort((a,b)=>a.date.localeCompare(b.date));
               const dated=next.filter(b=>b.date).sort((a,b)=>a.date.localeCompare(b.date));
               const lead=open[0]||dated[dated.length-1]||next[0]||null;
-              setData(d=>({...d,tabs:{...d.tabs,installation:{...d.tabs.installation,bookings:next,
-                date:lead?(lead.date||""):"",startTime:lead?(lead.startTime||""):"",
-                endTime:lead?(lead.endTime||""):"",duration:lead?(lead.duration||"2"):"2",
-                fitters:lead?(lead.fitters||[]):[]}}}));
+              setData(d=>{
+                // The job's old single "Fitter's Notes" text becomes its first install's own summary
+                // the first time anything is saved, so what was already written is never lost.
+                let nextB=next;
+                const oldNotes=d.tabs.installation.fittersNotes||"";
+                if(oldNotes&&!next.some(b=>typeof b.summary==="string")&&next.length){
+                  const dated0=next.filter(b=>b.date).sort((a,b)=>a.date.localeCompare(b.date));
+                  const firstId=(dated0[0]||next[0]).id;
+                  nextB=next.map(b=>b.id===firstId?{...b,summary:oldNotes}:b);
+                }
+                const leadB=lead?nextB.find(b=>b.id===lead.id):null;
+                return {...d,tabs:{...d.tabs,installation:{...d.tabs.installation,bookings:nextB,
+                  fittersNotes:leadB&&typeof leadB.summary==="string"?leadB.summary:"",
+                  date:lead?(lead.date||""):"",startTime:lead?(lead.startTime||""):"",
+                  endTime:lead?(lead.endTime||""):"",duration:lead?(lead.duration||"2"):"2",
+                  fitters:lead?(lead.fitters||[]):[]}}};
+              });
             };
             const addRow=()=>writeRows([...rows,{id:uid(),name:"",date:"",endDate:"",dayOverrides:{},startTime:"",endTime:"",duration:"2",fitters:[],completed:false}]);
             const setRow=(id,patch)=>writeRows(rows.map(b=>b.id===id?{...b,...patch}:b));
@@ -2043,6 +2056,22 @@ const CardDetailModal = ({record,customers,jobs,onSave,onSaveCustomer,onDelete,o
                             })}
                           </div>
                         </div>
+
+                        <div style={{marginTop:14,border:`2px solid ${C.amber}`,borderRadius:8,padding:14,background:"#FFFBEB"}}>
+                          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+                            <span style={{fontSize:16}}>📋</span>
+                            <div>
+                              <div style={{fontSize:13,fontWeight:700,color:"#92400E"}}>Office Installation Summary</div>
+                              <div style={{fontSize:11,color:"#B45309"}}>Fitters see this first on their phone for this install. Describe the job and how you want it done.</div>
+                            </div>
+                          </div>
+                          <TA value={installSummaryOf(data,b)} onChange={e=>setRow(b.id,{summary:e.target.value})}
+                            placeholder={"e.g.\n• Gate code: 1234\n• Park on drive, not road\n• Start upstairs and work down, finishing each window inside before moving on"}
+                            style={{minHeight:90,background:C.white}}/>
+                        </div>
+                        <InstallTypeRow value={b.material||""} onChange={m=>setRow(b.id,{material:m})}/>
+                        <InstallCountsEditor key={b.id} counts={b.counts} material={b.material||""} onChange={c=>setRow(b.id,{counts:c})}/>
+                        <div style={{height:booked?12:0}}/>
 
                         {booked&&(
                           <div style={{background:b.completed?C.slateLight:"#F0FDF4",border:`1px solid ${b.completed?C.border:"#86EFAC"}`,borderRadius:8,padding:"10px 12px"}}>
@@ -2270,18 +2299,6 @@ const CardDetailModal = ({record,customers,jobs,onSave,onSaveCustomer,onDelete,o
               })}
             </div>
           )}
-          <div style={{border:`2px solid ${C.amber}`,borderRadius:8,padding:14,background:"#FFFBEB"}}>
-            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
-              <span style={{fontSize:16}}>📋</span>
-              <div>
-                <div style={{fontSize:13,fontWeight:700,color:"#92400E"}}>Office Installation Summary</div>
-                <div style={{fontSize:11,color:"#B45309"}}>Fitters see this first on the Install tab of their phone, and on the calendar. Describe the job and how you want it done.</div>
-              </div>
-            </div>
-            <TA value={data.tabs.installation.fittersNotes||""} onChange={e=>setTab("installation",{fittersNotes:e.target.value})}
-              placeholder={"e.g.\n• Gate code: 1234\n• Park on drive, not road\n• Customer wants white frames confirmed on arrival\n• Bring extra packers for bay window"}
-              style={{minHeight:130,background:C.white}}/>
-          </div>
           {(data.tabs.installation.fitterInstallNotes||"").trim()&&(
             <div style={{border:`1px solid #BCD0E4`,borderRadius:8,padding:14,background:"#F3F8FC"}}>
               <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
@@ -3663,7 +3680,7 @@ const CalendarPage = ({customers,jobs,settings,onNavigate}) => {
           date,fitters:bFitters,fitter:bFitters.join(", "),
           label:b.name?`${j.title} — ${b.name}`:j.title,
           type:"Install",color:C.mint,
-          notes:inst?.fittersNotes,
+          notes:installSummaryOf(j,b),
           time:b.startTime||"",
           endTime:b.endTime||"",
           isMultiDay:workingDays.length>1,
@@ -5953,25 +5970,135 @@ const Dashboard = ({customers,jobs}) => {
 };
 
 // ── Fitter Mobile View ────────────────────────────────────────────────────────
+// ── Install type, Office Installation Summary and item counts ─────────────────────────────────
+// Each install (booking) carries its own type (a later phase can be a different one), its own
+// Office Installation Summary and its own item counts, written by the office on the Installation tab
+// and read by the fitter's phone for that install. None of it is ever emailed to a customer.
+const INSTALL_TYPES = [["UPVC", "UPVC"], ["Aluminium", "Aluminium"], ["Casement", "Casement"], ["Sash", "Sash"], ["Conservatory", "UPVC Conservatory"]];
+const installTypeName = (m) => { const t = INSTALL_TYPES.find((x) => x[0] === m); return t ? t[1] : ""; };
+const INSTALL_ITEM_KEYS = ["window", "door", "composite", "compositesl", "french", "patio", "sliding", "bifold", "lantern", "rooflight", "other"];
+const INSTALL_ITEM_MAX = { composite: 1, compositesl: 1 };
+const installItemLabel = (k, material) => ({
+  window: "Windows",
+  door: (material === "UPVC" || material === "Conservatory") ? "UPVC Door" : (material === "Aluminium" ? "Aluminium Door" : "Single Door"),
+  composite: "Composite Door", compositesl: "Composite Door with Side Lights", french: "French Door", patio: "Patio Door",
+  sliding: "Sliding Door", bifold: "Bifold Door", lantern: "Roof Lanterns", rooflight: "Flat Glass Rooflights", other: "Other",
+}[k] || "");
+// [[key, number], ...] for the items that have a number, in the standard order.
+const installCountList = (counts) => INSTALL_ITEM_KEYS.filter((k) => Number(counts && counts[k]) > 0).map((k) => [k, Math.floor(Number(counts[k]))]);
+const installCountTotal = (counts) => installCountList(counts).reduce((n, x) => n + x[1], 0);
+
+// An install saved before summaries existed has none of its own. The job's old single "Fitter's
+// Notes" text belongs to its first install, so what was already written is never lost; the first
+// time the office saves, writeRows copies it onto that install for good.
+const firstInstallId = (job) => {
+  const bs = installBookings(job);
+  const dated = bs.filter((b) => b.date).sort((a, b) => a.date.localeCompare(b.date));
+  return (dated[0] || bs[0] || {}).id;
+};
+const installSummaryOf = (job, b) => {
+  if (!b) return "";
+  if (typeof b.summary === "string") return b.summary;
+  return b.id === firstInstallId(job) ? ((job && job.tabs && job.tabs.installation && job.tabs.installation.fittersNotes) || "") : "";
+};
+
+// Office: "This install is" — one choice per install; clicking the chosen one again clears it.
+const InstallTypeRow = ({ value, onChange }) => (
+  <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginTop:14}}>
+    <span style={{fontSize:11,fontWeight:700,color:C.slate,textTransform:"uppercase",letterSpacing:"0.05em"}}>This install is</span>
+    <div role="group" aria-label="Install type" style={{display:"inline-flex",flexWrap:"wrap",border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
+      {INSTALL_TYPES.map(([k, name], i) => (
+        <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(value === k ? "" : k)}
+          style={{border:"none",borderLeft:i?`1px solid ${C.border}`:"none",background:value===k?C.sky:C.white,color:value===k?"#fff":C.navy,
+            padding:"7px 14px",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{name}</button>
+      ))}
+    </div>
+  </div>
+);
+
+// Office: "How many in this install". A new install starts with Windows, Composite Door and Patio Door;
+// "+ Add Item" adds another tile. The name under each number is a selector, − and + step the number,
+// and the cross removes the tile. A tile that holds a number is green. Only the numbers are stored.
+const InstallCountsEditor = ({ counts, material, onChange }) => {
+  const cs = counts || {};
+  const [rows, setRows] = useState(() => [...new Set(["window", "composite", "patio", ...INSTALL_ITEM_KEYS.filter((k) => Number(cs[k]) > 0)])]);
+  const extra = INSTALL_ITEM_KEYS.filter((k) => Number(cs[k]) > 0 && !rows.includes(k));
+  const shown = [...rows, ...extra];
+  const emit = (next) => {
+    const out = {};
+    INSTALL_ITEM_KEYS.forEach((k) => { const n = Math.floor(Number(next[k])); if (n > 0) out[k] = Math.min(n, INSTALL_ITEM_MAX[k] || 99); });
+    onChange(out);
+  };
+  const numOf = (k) => (k ? Math.floor(Number(cs[k])) || 0 : 0);
+  const setNum = (k, n) => { if (!k) return; emit({ ...cs, [k]: n }); };
+  const changeType = (ri, nk) => {
+    const old = shown[ri];
+    const next = { ...cs };
+    if (old) { if (nk && numOf(old) > 0) next[nk] = numOf(old); delete next[old]; }
+    const s = shown.slice(); s[ri] = nk; setRows(s); emit(next);
+  };
+  const removeAt = (ri) => {
+    const old = shown[ri]; const next = { ...cs }; if (old) delete next[old];
+    setRows(shown.filter((_, i) => i !== ri)); emit(next);
+  };
+  const total = installCountTotal(cs);
+  const stepBtn = {border:"none",background:"#E3EAF3",color:C.navy,width:24,height:24,borderRadius:"50%",fontSize:15,fontWeight:700,cursor:"pointer",lineHeight:1,padding:0,fontFamily:"inherit"};
+  return (
+    <div style={{marginTop:16}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,flexWrap:"wrap",marginBottom:8}}>
+        <b style={{fontSize:13,color:C.navy}}>How many in this install</b>
+        <span style={{fontSize:12,color:C.slate}}>Set the number for each item. Add others if you need them.</span>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(148px,1fr))",gap:8}}>
+        {shown.map((k, ri) => {
+          const n = numOf(k), has = n > 0;
+          const taken = new Set(shown.filter((x, i) => i !== ri && x));
+          return (
+            <div key={ri} style={{position:"relative",background:has?"#F0FDF4":C.white,border:`1px solid ${has?"#86EFAC":"#D6DEE8"}`,borderRadius:8,padding:"7px 4px 5px",textAlign:"center",minWidth:0}}>
+              <button type="button" aria-label={`Remove ${k?installItemLabel(k,material):"item"}`} onClick={() => removeAt(ri)}
+                style={{position:"absolute",top:2,right:5,border:"none",background:"none",color:C.muted,fontSize:16,cursor:"pointer",lineHeight:1,padding:2}}>×</button>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:3}}>
+                <button type="button" aria-label="One fewer" disabled={!k||!has} onClick={() => setNum(k, n - 1)} style={{...stepBtn,opacity:(!k||!has)?0.35:1}}>−</button>
+                <input type="number" inputMode="numeric" min="0" max={INSTALL_ITEM_MAX[k]||99} placeholder="0" disabled={!k}
+                  aria-label={`Quantity of ${k?installItemLabel(k,material):"item"}`} value={has?n:""}
+                  onChange={(e) => setNum(k, e.target.value === "" ? 0 : Math.floor(Number(e.target.value)))}
+                  style={{width:48,border:"none",background:"transparent",textAlign:"center",fontSize:22,fontWeight:800,color:has?"#15803D":C.navy,padding:0,outline:"none",fontFamily:"inherit"}}/>
+                <button type="button" aria-label="One more" disabled={!k} onClick={() => setNum(k, n + 1)} style={{...stepBtn,opacity:!k?0.35:1}}>+</button>
+              </div>
+              <div style={{position:"relative",marginTop:2}}>
+                <span style={{display:"flex",alignItems:"center",justifyContent:"center",minHeight:30,padding:"2px 4px",fontSize:11,lineHeight:1.25,color:C.slate,borderBottom:`1px dashed ${has?"#86EFAC":"#9DB8E3"}`,textAlign:"center"}}>
+                  {k ? installItemLabel(k, material) : "Choose item…"}&nbsp;▾
+                </span>
+                <select value={k} aria-label={`Item ${ri+1}`} onChange={(e) => changeType(ri, e.target.value)}
+                  style={{position:"absolute",inset:0,width:"100%",height:"100%",opacity:0,cursor:"pointer",border:"none",padding:0}}>
+                  <option value="">Choose item…</option>
+                  {INSTALL_ITEM_KEYS.map((o) => <option key={o} value={o} disabled={taken.has(o)}>{installItemLabel(o, material)}</option>)}
+                </select>
+              </div>
+            </div>
+          );
+        })}
+        {shown.length < INSTALL_ITEM_KEYS.length && (
+          <button type="button" onClick={() => setRows([...shown, ""])}
+            style={{border:`1px dashed #9DB8E3`,borderRadius:8,background:"transparent",color:C.sky,fontSize:14,fontWeight:600,cursor:"pointer",minHeight:64,fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>
+            <span style={{fontSize:22,lineHeight:1}}>+</span><span>Add Item</span>
+          </button>
+        )}
+      </div>
+      <div style={{marginTop:9,fontSize:12.5,color:C.slate}}>{total > 0 ? <><b style={{color:C.navy}}>{total}</b> item{total === 1 ? "" : "s"} in this install.</> : "No counts set yet."}</div>
+    </div>
+  );
+};
+
 // ── Fitter Install tab: "Installation Details" ──────────────────────────────────────────────
-// One view per JOB, however many visits it has: the first day to the last, the total working
-// days across every visit, and the job's own item count / trims. Every number is read from the
-// job record each render — nothing here is stored, so it can never go stale.
+// One screen per INSTALL. The fitter opens an install from their calendar and sees only that install:
+// its own dates and working days, its type, counts, summary, pace and fitters. A job with two installs
+// gives two separate calendar entries and nothing from the other install appears. Every figure is read
+// from the job record each render — nothing here is stored, so it can never go stale.
 const FIT_DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const FIT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fitDayShort = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00Z"); return `${d.getUTCDate()} ${FIT_MON[d.getUTCMonth()]}`; };
 const fitDayLong = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00Z"); return `${FIT_DOW[d.getUTCDay()]} ${d.getUTCDate()} ${FIT_MON[d.getUTCMonth()]}`; };
-
-// A survey item holds only a free-text room/elevation label (from the WindowCAD7 PDF) — no type.
-// So the type is read from the words in the label, and anything that says none of them is "other",
-// which keeps the tiles adding up to the real item count.
-const surveyItemKind = (label) => {
-  const l = String(label || "").toLowerCase();
-  if (/bi[\s-]?fold/.test(l)) return "bifold";
-  if (/\bdoors?\b/.test(l)) return "door";
-  if (/window|casement|sash/.test(l)) return "window";
-  return "other";
-};
 
 // Trims to order for a survey, grouped by type + width. Mirrors collectSurveyTrims in
 // api/src/reminderCore.js (the survey-completed email), using the same stock-length and
@@ -6002,35 +6129,31 @@ const mapsUrlFor = (address) => {
   return isAppleDevice() ? `https://maps.apple.com/?daddr=${q}` : `https://www.google.com/maps/dir/?api=1&destination=${q}`;
 };
 
-const FitterInstallDetails = ({ job, cust, catalog }) => {
-  const inst = job.tabs?.installation || {};
-  const bookings = installBookings(job).filter((b) => b.date).sort((a, b) => a.date.localeCompare(b.date));
-  const days = [...new Set(bookings.flatMap((b) => visitWorkingDays(b)))].sort();
-  const startDay = days.length ? days[0] : (bookings[0] ? bookings[0].date : "");
+const FitterInstallDetails = ({ job, cust, catalog, visit }) => {
+  const all = installBookings(job);
+  const v = visit || all[0] || null;
+  const days = v ? visitWorkingDays(v) : [];
+  const startDay = days.length ? days[0] : ((v && v.date) || "");
   const endDay = days.length ? days[days.length - 1] : startDay;
-  const dayCount = days.length || (bookings.length ? 1 : 0);
-  const startTime = (bookings[0] && bookings[0].startTime) || "";
-  const fitters = [...new Set(bookings.flatMap((b) => bookingFitters(b)))];
-  const fitterList = fitters.length ? fitters : (inst.fitters || []);
-
-  const items = (job.tabs?.survey?.digitised?.items) || [];
-  const total = items.length;
-  const mix = { window: 0, door: 0, bifold: 0, other: 0 };
-  items.forEach((it) => { mix[surveyItemKind(it.label)]++; });
-  // Only split by type when most labels actually say what they are; otherwise one honest total.
-  const classified = mix.window + mix.door + mix.bifold;
-  const splitByType = total > 0 && classified * 2 >= total;
-  const tiles = splitByType
-    ? [["Windows", mix.window], ["Doors", mix.door], ["Bifolds", mix.bifold], ["Other", mix.other]].filter(([, n]) => n > 0)
-    : (total > 0 ? [["Items", total]] : []);
-
-  const perDay = total > 0 && dayCount > 0 ? Math.ceil(total / dayCount) : 0;
-  const trims = surveyTrimGroups(job.tabs?.survey?.digitised, catalog);
+  const dayCount = days.length || (v && v.date ? 1 : 0);
+  const startTime = (v && v.startTime) || "";
+  const fitterList = v ? bookingFitters(v) : [];
+  const material = (v && v.material) || "";
+  const chips = installCountList(v && v.counts);
+  const total = chips.reduce((n, x) => n + x[1], 0);
+  const items = (job.tabs && job.tabs.survey && job.tabs.survey.digitised && job.tabs.survey.digitised.items) || [];
+  const dated = all.filter((b) => b.date);
+  // Typed counts first. Only a job with ONE install may fall back to the survey's total, since the
+  // survey covers the whole job and cannot be split fairly across installs.
+  let pace = null;
+  if (total > 0 && dayCount > 0) pace = { n: total, perDay: Math.ceil(total / dayCount), fromSurvey: false };
+  else if (dated.length <= 1 && items.length > 0 && dayCount > 0) pace = { n: items.length, perDay: Math.ceil(items.length / dayCount), fromSurvey: true };
+  const trims = surveyTrimGroups(job.tabs && job.tabs.survey && job.tabs.survey.digitised, catalog);
   const trimTotal = trims.reduce((n, g) => n + g.lengths, 0);
-
   const siteAddr = siteAddressOf(job, cust);
   const phone = cust && cust.phone ? String(cust.phone).trim() : "";
-  const summary = (inst.fittersNotes || "").trim();
+  const summary = installSummaryOf(job, v).trim();
+  const nth = v ? all.findIndex((b) => b.id === v.id) + 1 : 0;
 
   const tile = (label, value, tint) => (
     <div style={{ flex: 1, textAlign: "center", background: tint || "#F0FDF4", borderRadius: 8, padding: 12 }}>
@@ -6044,7 +6167,11 @@ const FitterInstallDetails = ({ job, cust, catalog }) => {
   return (
     <>
       <div style={{ background: C.white, borderRadius: 12, padding: 16, border: `1px solid ${C.border}` }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Installation Details</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em" }}>Installation Details</div>
+          {material && <span style={{ background: C.navy, color: "#fff", borderRadius: 20, padding: "4px 12px", fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>{installTypeName(material)}</span>}
+        </div>
+        {all.length > 1 && nth > 0 && <div style={{ fontSize: 12, color: C.slate, marginBottom: 8 }}>Install {nth} of {all.length}{v && v.name ? ` · ${v.name}` : ""}</div>}
         <div style={{ display: "flex", gap: 10 }}>
           {tile("Start date", startDay ? fitDayLong(startDay) : "Not set")}
           {tile("End date", endDay ? fitDayLong(endDay) : "Not set")}
@@ -6053,17 +6180,14 @@ const FitterInstallDetails = ({ job, cust, catalog }) => {
           {tile("Start time", startTime || "TBC")}
           {tile("Working days", dayCount ? `${dayCount} day${dayCount === 1 ? "" : "s"}` : "TBC", "#EAF2FF")}
         </div>
-        {bookings.length > 1 && (
-          <div style={{ marginTop: 8, fontSize: 12, color: C.slate, lineHeight: 1.5 }}>
-            {bookings.length} visits: {bookings.map((b) => { const r = visitAsRange(b); return r.endDate && r.endDate !== r.date ? `${fitDayShort(r.date)}–${fitDayShort(r.endDate)}` : fitDayShort(r.date); }).join(" · ")}
-          </div>
-        )}
-        {tiles.length > 0 && (
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            {tiles.map(([label, n]) => (
-              <div key={label} style={{ flex: 1, textAlign: "center", background: C.white, border: "1px solid #D6DEE8", borderRadius: 8, padding: "8px 2px" }}>
-                <div style={{ fontSize: 20, fontWeight: 800, color: C.navy }}>{n}</div>
-                <div style={{ fontSize: 11, color: C.slate }}>{label}</div>
+        {chips.length > 0 && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginTop: 10 }}>
+            {chips.map(([k, n]) => (
+              <div key={k} style={{ background: "#E6EFFF", border: `2px solid ${C.sky}`, borderRadius: 12, textAlign: "center", padding: "7px 4px 6px", minWidth: 0 }}>
+                <div style={{ fontSize: 20, fontWeight: 800, color: C.navy, lineHeight: 1.2 }}>{n}</div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: C.navy, lineHeight: 1.25, overflowWrap: "anywhere" }}>
+                  {installItemLabel(k, material)}{k === "window" && material ? ` (${material === "Conservatory" ? "UPVC" : material})` : ""}
+                </div>
               </div>
             ))}
           </div>
@@ -6078,17 +6202,17 @@ const FitterInstallDetails = ({ job, cust, catalog }) => {
             <div style={{ border: `1px dashed ${C.border}`, borderRadius: 10, padding: 14, textAlign: "center", color: C.muted, fontSize: 13 }}>No installation summary from office yet.</div>
           )}
         </div>
-        {(perDay > 0 || trims.length > 0) && (
+        {(pace || trims.length > 0) && (
           <div style={{ marginTop: 10, background: "#EAF2FF", border: "1px solid #BFD3EE", borderRadius: 8, padding: "9px 11px" }}>
-            {perDay > 0 && (
+            {pace && (
               <>
-                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>{total} item{total === 1 ? "" : "s"} over {dayCount} working day{dayCount === 1 ? "" : "s"}</div>
-                <div style={{ fontSize: 13, color: "#2B5C8A" }}>Aim for <strong style={{ color: "#0B4FC4" }}>{perDay} a day</strong></div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>{pace.n} item{pace.n === 1 ? "" : "s"} over {dayCount} working day{dayCount === 1 ? "" : "s"}</div>
+                <div style={{ fontSize: 13, color: "#2B5C8A" }}>Aim for <strong style={{ color: "#0B4FC4" }}>{pace.perDay} a day</strong>{pace.fromSurvey ? <span style={{ color: "#6B8099" }}> (from the survey)</span> : null}</div>
               </>
             )}
             {trims.length > 0 && (
-              <div style={perDay > 0 ? { marginTop: 7, paddingTop: 7, borderTop: "1px solid #C9DAEA" } : {}}>
-                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>Estimated Trims</div>
+              <div style={pace ? { marginTop: 7, paddingTop: 7, borderTop: "1px solid #C9DAEA" } : {}}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>Estimated Trims{all.length > 1 ? " (whole job)" : ""}</div>
                 <div style={{ fontSize: 13, color: "#334155" }}>{trimTotal} length{trimTotal === 1 ? "" : "s"}</div>
                 {trims.map((g) => (
                   <div key={g.label} style={{ fontSize: 12, color: C.slate }}>{g.label}: {g.lengths} × {(g.stock / 1000).toFixed(1)} m</div>
@@ -6135,6 +6259,7 @@ const FitterInstallDetails = ({ job, cust, catalog }) => {
 const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
   const [view,setView]=useState("calendar"); // calendar | job
   const [selectedJob,setSelectedJob]=useState(null);
+  const [selectedVisitId,setSelectedVisitId]=useState(null); // the install opened from the calendar
   const [activeTab,setActiveTab]=useState("details");
   const [showFeedback,setShowFeedback]=useState(false);
   const [showChecklist,setShowChecklist]=useState(false);
@@ -6306,6 +6431,8 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
     const job=jobs.find(j=>j.id===selectedJob.id)||selectedJob;
     const cust=customers.find(c=>c.id===job.customerId);
     const siteAddr=siteAddressOf(job,cust);
+    // The install this screen is about: the one tapped on the calendar, else the one this fitter is on site for / next.
+    const openVisit=installBookings(job).find(b=>b.id===selectedVisitId)||fitterVisit(job,fitterName)||nextInstallBooking(job);
     return (
       <div style={{display:"flex",flexDirection:"column",height:"100vh",background:C.slateLight,fontFamily:"'Inter','Segoe UI',sans-serif",maxWidth:430,margin:"0 auto"}}>
         {/* Header */}
@@ -6492,7 +6619,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
           {/* ── INSTALLATION ── */}
           {activeTab==="installation"&&(
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
-              <FitterInstallDetails job={job} cust={cust} catalog={settings?.trimCatalog||DEFAULT_TRIM_CATALOG}/>
+              <FitterInstallDetails job={job} cust={cust} catalog={settings?.trimCatalog||DEFAULT_TRIM_CATALOG} visit={openVisit}/>
               {/* Fitter's own install notes */}
               <div style={{background:C.white,borderRadius:12,padding:16,border:`1px solid ${C.border}`}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
@@ -6595,7 +6722,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
               {(()=>{
                 // Against this fitter's own visit, so someone on both phases of a job checks in
                 // and out of each separately rather than phase 2 hitting phase 1's closed record.
-                const visit=fitterVisit(job,fitterName);
+                const visit=openVisit;
                 const visitId=visit?.id||null;
                 const entry=(job.tabs?.installation?.checkIns||[]).find(c=>c.fitter===fitterName&&(c.bookingId||null)===visitId);
                 const fmt=iso=>new Date(iso).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
@@ -6641,10 +6768,10 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
           {/* ── NOTES ── */}
           {activeTab==="notes"&&(
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
-              {job.tabs?.installation?.fittersNotes&&(
+              {installSummaryOf(job,openVisit).trim()&&(
                 <div style={{background:"#FFFBEB",borderRadius:12,padding:16,border:`2px solid ${C.amber}`}}>
                   <div style={{fontSize:11,fontWeight:700,color:"#92400E",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:6}}>📋 Office Installation Summary</div>
-                  <div style={{fontSize:14,color:"#78350F",lineHeight:1.7,whiteSpace:"pre-line"}}>{job.tabs?.installation?.fittersNotes}</div>
+                  <div style={{fontSize:14,color:"#78350F",lineHeight:1.7,whiteSpace:"pre-line"}}>{installSummaryOf(job,openVisit)}</div>
                 </div>
               )}
               <div style={{background:C.white,borderRadius:12,padding:16,border:`1px solid ${C.border}`}}>
@@ -6833,7 +6960,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
               const formatDate=(d)=>new Date(d).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric"});
 
               return (
-                <div key={i} onClick={()=>{setSelectedJob(ev.job);setView("job");setActiveTab(ev.type==="Survey"?"survey":ev.type==="Service Call"?"servicecall":"installation");}}
+                <div key={i} onClick={()=>{setSelectedJob(ev.job);setSelectedVisitId(ev.visit?ev.visit.id:null);setView("job");setActiveTab(ev.type==="Survey"?"survey":ev.type==="Service Call"?"servicecall":"installation");}}
                   style={{
                     background:ev.type==="Survey"?"#F0FDF4":ev.type==="Service Call"?"#FEF2F2":"#FEFCE8",
                     borderRadius:12,padding:16,marginBottom:10,
@@ -6927,7 +7054,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
             ev.lane=lane;
           });
           const totalLanes=Math.max(1,laneEnds.length);
-          const openEvent=(ev)=>{setSelectedJob(ev.job);setView("job");setActiveTab(ev.type==="Survey"?"survey":ev.type==="Service Call"?"servicecall":"installation");};
+          const openEvent=(ev)=>{setSelectedJob(ev.job);setSelectedVisitId(ev.visit?ev.visit.id:null);setView("job");setActiveTab(ev.type==="Survey"?"survey":ev.type==="Service Call"?"servicecall":"installation");};
           return (
             <div style={{marginBottom:20}}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
@@ -7006,7 +7133,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
                 <div key={i} style={{minHeight:52,borderRight:`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`,padding:"4px",background:d?C.white:"#FAFAFA"}}>
                   {d&&<div style={{fontSize:12,fontWeight:isToday?800:400,color:isToday?C.white:C.text,width:22,height:22,borderRadius:"50%",background:isToday?C.sky:"transparent",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 2px"}}>{d}</div>}
                   {evts.map((ev,ei)=>(
-                    <div key={ei} onClick={()=>{setSelectedJob(ev.job);setView("job");setActiveTab(ev.type==="Survey"?"survey":"installation");}}
+                    <div key={ei} onClick={()=>{setSelectedJob(ev.job);setSelectedVisitId(ev.visit?ev.visit.id:null);setView("job");setActiveTab(ev.type==="Survey"?"survey":"installation");}}
                       style={{background:ev.type==="Survey"?C.sky:C.mint,borderRadius:3,padding:"1px 4px",fontSize:9,color:"#fff",fontWeight:700,marginBottom:2,cursor:"pointer",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
                       {ev.type}
                     </div>
