@@ -6171,7 +6171,10 @@ const FitterInstallDetails = ({ job, cust, catalog, visit }) => {
           {tile("End date", endDay ? fitDayLong(endDay) : "Not set")}
         </div>
         <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-          {tile("Start time", startTime || "TBC")}
+          <div style={{ flex: 1, textAlign: "center", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 11, color: "#991B1B", fontWeight: 600 }}>Arrive by</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#DC2626" }}>{startTime || "TBC"}</div>
+          </div>
           {tile("Working days", dayCount ? `${dayCount} day${dayCount === 1 ? "" : "s"}` : "TBC", "#EAF2FF")}
         </div>
         {chips.length > 0 && (
