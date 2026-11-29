@@ -2274,14 +2274,26 @@ const CardDetailModal = ({record,customers,jobs,onSave,onSaveCustomer,onDelete,o
             <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
               <span style={{fontSize:16}}>📋</span>
               <div>
-                <div style={{fontSize:13,fontWeight:700,color:"#92400E"}}>Fitter's Notes</div>
-                <div style={{fontSize:11,color:"#B45309"}}>These notes are visible to fitters on their phones via the calendar.</div>
+                <div style={{fontSize:13,fontWeight:700,color:"#92400E"}}>Office Installation Summary</div>
+                <div style={{fontSize:11,color:"#B45309"}}>Fitters see this first on the Install tab of their phone, and on the calendar. Describe the job and how you want it done.</div>
               </div>
             </div>
             <TA value={data.tabs.installation.fittersNotes||""} onChange={e=>setTab("installation",{fittersNotes:e.target.value})}
               placeholder={"e.g.\n• Gate code: 1234\n• Park on drive, not road\n• Customer wants white frames confirmed on arrival\n• Bring extra packers for bay window"}
               style={{minHeight:130,background:C.white}}/>
           </div>
+          {(data.tabs.installation.fitterInstallNotes||"").trim()&&(
+            <div style={{border:`1px solid #BCD0E4`,borderRadius:8,padding:14,background:"#F3F8FC"}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+                <span style={{fontSize:16}}>🧑‍🔧</span>
+                <div>
+                  <div style={{fontSize:13,fontWeight:700,color:"#2B5C8A"}}>Fitter's notes <span style={{fontSize:10,fontWeight:700,letterSpacing:"0.05em",textTransform:"uppercase",background:"#DCE8F4",color:"#2B5C8A",borderRadius:4,padding:"1px 6px",marginLeft:6}}>Read only</span></div>
+                  <div style={{fontSize:11,color:"#5F7C99"}}>Typed by the fitter on site. Reopen the job to see the latest.</div>
+                </div>
+              </div>
+              <div style={{background:C.white,border:`1px solid #CADBEB`,borderRadius:7,padding:"9px 10px",fontSize:13,lineHeight:1.6,color:"#1E3A55",whiteSpace:"pre-line"}}>{data.tabs.installation.fitterInstallNotes}</div>
+            </div>
+          )}
 
           {/* ── Installation Photos (uploaded by fitters on-site via the mobile app —
               read-only here so the office can't delete a fitter's record) ── */}
@@ -2715,7 +2727,7 @@ const CardDetailModal = ({record,customers,jobs,onSave,onSaveCustomer,onDelete,o
             {/* Notes */}
             <div style={{background:C.slateLight,borderRadius:8,padding:14}}>
               <div style={{fontSize:12,fontWeight:700,color:C.slate,textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>
-                📋 Service Call Notes
+                📋 Office Service Call Summary
                 <span style={{fontSize:11,fontWeight:400,color:C.muted,marginLeft:8,textTransform:"none",letterSpacing:0}}>Visible to fitters in their app</span>
               </div>
               <TA value={sc.notes||""} onChange={e=>updateSC("notes",e.target.value)}
@@ -5941,6 +5953,185 @@ const Dashboard = ({customers,jobs}) => {
 };
 
 // ── Fitter Mobile View ────────────────────────────────────────────────────────
+// ── Fitter Install tab: "Installation Details" ──────────────────────────────────────────────
+// One view per JOB, however many visits it has: the first day to the last, the total working
+// days across every visit, and the job's own item count / trims. Every number is read from the
+// job record each render — nothing here is stored, so it can never go stale.
+const FIT_DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const FIT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fitDayShort = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00Z"); return `${d.getUTCDate()} ${FIT_MON[d.getUTCMonth()]}`; };
+const fitDayLong = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00Z"); return `${FIT_DOW[d.getUTCDay()]} ${d.getUTCDate()} ${FIT_MON[d.getUTCMonth()]}`; };
+
+// A survey item holds only a free-text room/elevation label (from the WindowCAD7 PDF) — no type.
+// So the type is read from the words in the label, and anything that says none of them is "other",
+// which keeps the tiles adding up to the real item count.
+const surveyItemKind = (label) => {
+  const l = String(label || "").toLowerCase();
+  if (/bi[\s-]?fold/.test(l)) return "bifold";
+  if (/\bdoors?\b/.test(l)) return "door";
+  if (/window|casement|sash/.test(l)) return "window";
+  return "other";
+};
+
+// Trims to order for a survey, grouped by type + width. Mirrors collectSurveyTrims in
+// api/src/reminderCore.js (the survey-completed email), using the same stock-length and
+// full-perimeter count helpers, so the fitter's figure matches what the office is told.
+const surveyTrimGroups = (digitised, catalog) => {
+  const groups = {};
+  ((digitised && digitised.items) || []).forEach((it) => {
+    [["makeW", "makeH"], ["internalW", "internalH"]].forEach(([wKey, hKey]) => {
+      const t = it.trims && it.trims[wKey];
+      if (!t || !t.type) return;
+      const stock = trimStockLength(catalog, t.type, t.width);
+      const lengths = trimLengthsNeeded(it[wKey], it[hKey], stock);
+      if (lengths <= 0) return;
+      const label = `${t.type}${t.width ? ` ${t.width}mm` : ""}`;
+      const g = groups[label] || (groups[label] = { label, stock, lengths: 0 });
+      g.lengths += lengths;
+    });
+  });
+  return Object.values(groups).sort((a, b) => a.label.localeCompare(b.label));
+};
+
+const isAppleDevice = () => {
+  try { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+  catch (e) { return false; }
+};
+const mapsUrlFor = (address) => {
+  const q = encodeURIComponent(address);
+  return isAppleDevice() ? `https://maps.apple.com/?daddr=${q}` : `https://www.google.com/maps/dir/?api=1&destination=${q}`;
+};
+
+const FitterInstallDetails = ({ job, cust, catalog }) => {
+  const inst = job.tabs?.installation || {};
+  const bookings = installBookings(job).filter((b) => b.date).sort((a, b) => a.date.localeCompare(b.date));
+  const days = [...new Set(bookings.flatMap((b) => visitWorkingDays(b)))].sort();
+  const startDay = days.length ? days[0] : (bookings[0] ? bookings[0].date : "");
+  const endDay = days.length ? days[days.length - 1] : startDay;
+  const dayCount = days.length || (bookings.length ? 1 : 0);
+  const startTime = (bookings[0] && bookings[0].startTime) || "";
+  const fitters = [...new Set(bookings.flatMap((b) => bookingFitters(b)))];
+  const fitterList = fitters.length ? fitters : (inst.fitters || []);
+
+  const items = (job.tabs?.survey?.digitised?.items) || [];
+  const total = items.length;
+  const mix = { window: 0, door: 0, bifold: 0, other: 0 };
+  items.forEach((it) => { mix[surveyItemKind(it.label)]++; });
+  // Only split by type when most labels actually say what they are; otherwise one honest total.
+  const classified = mix.window + mix.door + mix.bifold;
+  const splitByType = total > 0 && classified * 2 >= total;
+  const tiles = splitByType
+    ? [["Windows", mix.window], ["Doors", mix.door], ["Bifolds", mix.bifold], ["Other", mix.other]].filter(([, n]) => n > 0)
+    : (total > 0 ? [["Items", total]] : []);
+
+  const perDay = total > 0 && dayCount > 0 ? Math.ceil(total / dayCount) : 0;
+  const trims = surveyTrimGroups(job.tabs?.survey?.digitised, catalog);
+  const trimTotal = trims.reduce((n, g) => n + g.lengths, 0);
+
+  const siteAddr = siteAddressOf(job, cust);
+  const phone = cust && cust.phone ? String(cust.phone).trim() : "";
+  const summary = (inst.fittersNotes || "").trim();
+
+  const tile = (label, value, tint) => (
+    <div style={{ flex: 1, textAlign: "center", background: tint || "#F0FDF4", borderRadius: 8, padding: 12 }}>
+      <div style={{ fontSize: 11, color: C.slate }}>{label}</div>
+      <div style={{ fontSize: 15, fontWeight: 800, color: tint ? "#0B4FC4" : "#15803D" }}>{value}</div>
+    </div>
+  );
+  const bigBtn = { background: "#0061FC", color: "#fff", borderRadius: 8, padding: "7px 14px", fontSize: 13, fontWeight: 700, textDecoration: "none", flexShrink: 0 };
+  const actRow = { display: "flex", alignItems: "center", gap: 10, background: C.white, border: "1px solid #BFD3EE", borderRadius: 10, padding: "10px 12px" };
+
+  return (
+    <>
+      <div style={{ background: C.white, borderRadius: 12, padding: 16, border: `1px solid ${C.border}` }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Installation Details</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          {tile("Start date", startDay ? fitDayLong(startDay) : "Not set")}
+          {tile("End date", endDay ? fitDayLong(endDay) : "Not set")}
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+          {tile("Start time", startTime || "TBC")}
+          {tile("Working days", dayCount ? `${dayCount} day${dayCount === 1 ? "" : "s"}` : "TBC", "#EAF2FF")}
+        </div>
+        {bookings.length > 1 && (
+          <div style={{ marginTop: 8, fontSize: 12, color: C.slate, lineHeight: 1.5 }}>
+            {bookings.length} visits: {bookings.map((b) => { const r = visitAsRange(b); return r.endDate && r.endDate !== r.date ? `${fitDayShort(r.date)}–${fitDayShort(r.endDate)}` : fitDayShort(r.date); }).join(" · ")}
+          </div>
+        )}
+        {tiles.length > 0 && (
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            {tiles.map(([label, n]) => (
+              <div key={label} style={{ flex: 1, textAlign: "center", background: C.white, border: "1px solid #D6DEE8", borderRadius: 8, padding: "8px 2px" }}>
+                <div style={{ fontSize: 20, fontWeight: 800, color: C.navy }}>{n}</div>
+                <div style={{ fontSize: 11, color: C.slate }}>{label}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ marginTop: 10 }}>
+          {summary ? (
+            <div style={{ background: "#FFFBEB", borderRadius: 10, padding: 13, border: `2px solid ${C.amber}` }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#92400E", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>📋 Office Installation Summary</div>
+              <div style={{ fontSize: 14, color: "#78350F", lineHeight: 1.7, whiteSpace: "pre-line" }}>{summary}</div>
+            </div>
+          ) : (
+            <div style={{ border: `1px dashed ${C.border}`, borderRadius: 10, padding: 14, textAlign: "center", color: C.muted, fontSize: 13 }}>No installation summary from office yet.</div>
+          )}
+        </div>
+        {(perDay > 0 || trims.length > 0) && (
+          <div style={{ marginTop: 10, background: "#EAF2FF", border: "1px solid #BFD3EE", borderRadius: 8, padding: "9px 11px" }}>
+            {perDay > 0 && (
+              <>
+                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>{total} item{total === 1 ? "" : "s"} over {dayCount} working day{dayCount === 1 ? "" : "s"}</div>
+                <div style={{ fontSize: 13, color: "#2B5C8A" }}>Aim for <strong style={{ color: "#0B4FC4" }}>{perDay} a day</strong></div>
+              </>
+            )}
+            {trims.length > 0 && (
+              <div style={perDay > 0 ? { marginTop: 7, paddingTop: 7, borderTop: "1px solid #C9DAEA" } : {}}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: C.navy }}>Estimated Trims</div>
+                <div style={{ fontSize: 13, color: "#334155" }}>{trimTotal} length{trimTotal === 1 ? "" : "s"}</div>
+                {trims.map((g) => (
+                  <div key={g.label} style={{ fontSize: 12, color: C.slate }}>{g.label}: {g.lengths} × {(g.stock / 1000).toFixed(1)} m</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {fitterList.length > 0 && (
+          <div style={{ marginTop: 10, padding: "8px 12px", background: C.slateLight, borderRadius: 8, fontSize: 13, color: C.slate }}>👷 {fitterList.join(", ")}</div>
+        )}
+      </div>
+      {(siteAddr || phone) && (
+        <div style={{ background: C.white, borderRadius: 12, padding: 16, border: `1px solid ${C.border}` }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Site and customer</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {siteAddr && (
+              <a href={mapsUrlFor(siteAddr)} target="_blank" rel="noreferrer" style={{ ...actRow, textDecoration: "none" }}>
+                <span style={{ fontSize: 18 }}>📍</span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 11, color: C.slate }}>Site address · tap for maps</span>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: "#0B4FC4" }}>{siteAddr}</span>
+                </span>
+                <span style={bigBtn}>Open</span>
+              </a>
+            )}
+            {phone && (
+              <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} style={{ ...actRow, textDecoration: "none" }}>
+                <span style={{ fontSize: 18 }}>📞</span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 11, color: C.slate }}>Customer · tap to call</span>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: "#0B4FC4" }}>{phone}</span>
+                </span>
+                <span style={bigBtn}>Call</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
 const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
   const [view,setView]=useState("calendar"); // calendar | job
   const [selectedJob,setSelectedJob]=useState(null);
@@ -6301,36 +6492,11 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
           {/* ── INSTALLATION ── */}
           {activeTab==="installation"&&(
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
-              {/* Install booking */}
-              <div style={{background:C.white,borderRadius:12,padding:16,border:`1px solid ${C.border}`}}>
-                <div style={{fontSize:11,fontWeight:700,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}}>Installation Booking</div>
-                <div style={{display:"flex",gap:10}}>
-                  <div style={{flex:1,textAlign:"center",background:"#F0FDF4",borderRadius:8,padding:12}}>
-                    <div style={{fontSize:11,color:C.slate}}>Date</div>
-                    <div style={{fontSize:15,fontWeight:800,color:"#15803D"}}>{job.tabs?.installation?.date||"Not set"}</div>
-                  </div>
-                  <div style={{flex:1,textAlign:"center",background:"#F0FDF4",borderRadius:8,padding:12}}>
-                    <div style={{fontSize:11,color:C.slate}}>Start Time</div>
-                    <div style={{fontSize:15,fontWeight:800,color:"#15803D"}}>{job.tabs?.installation?.startTime||"TBC"}</div>
-                  </div>
-                </div>
-                {(job.tabs?.installation?.fitters||[]).length>0&&(
-                  <div style={{marginTop:10,padding:"8px 12px",background:C.slateLight,borderRadius:8,fontSize:13,color:C.slate}}>
-                    👷 {(job.tabs?.installation?.fitters||[]).join(", ")}
-                  </div>
-                )}
-              </div>
-              {/* Fitter notes from office */}
-              {job.tabs?.installation?.fittersNotes&&(
-                <div style={{background:"#FFFBEB",borderRadius:12,padding:16,border:`2px solid ${C.amber}`}}>
-                  <div style={{fontSize:11,fontWeight:700,color:"#92400E",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:6}}>📋 Notes from Office</div>
-                  <div style={{fontSize:14,color:"#78350F",lineHeight:1.7,whiteSpace:"pre-line"}}>{job.tabs?.installation?.fittersNotes}</div>
-                </div>
-              )}
+              <FitterInstallDetails job={job} cust={cust} catalog={settings?.trimCatalog||DEFAULT_TRIM_CATALOG}/>
               {/* Fitter's own install notes */}
               <div style={{background:C.white,borderRadius:12,padding:16,border:`1px solid ${C.border}`}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-                  <div style={{fontSize:11,fontWeight:700,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em"}}>My Install Notes</div>
+                  <div style={{fontSize:11,fontWeight:700,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em"}}>My Notes <span style={{fontWeight:500,textTransform:"none",letterSpacing:0}}>· your office can see these</span></div>
                   {noteSaveStatus!=="idle"&&<div style={{fontSize:10,fontWeight:700,color:noteSaveStatus==="saving"?C.slate:noteSaveStatus==="error"?C.red:C.mint}}>{noteSaveStatus==="saving"?"Saving…":noteSaveStatus==="error"?"⚠ Save failed":"✓ Saved"}</div>}
                 </div>
                 <textarea value={job.tabs?.installation?.fitterInstallNotes||""} onChange={e=>{
@@ -6477,7 +6643,7 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
               {job.tabs?.installation?.fittersNotes&&(
                 <div style={{background:"#FFFBEB",borderRadius:12,padding:16,border:`2px solid ${C.amber}`}}>
-                  <div style={{fontSize:11,fontWeight:700,color:"#92400E",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:6}}>📋 Notes from Office</div>
+                  <div style={{fontSize:11,fontWeight:700,color:"#92400E",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:6}}>📋 Office Installation Summary</div>
                   <div style={{fontSize:14,color:"#78350F",lineHeight:1.7,whiteSpace:"pre-line"}}>{job.tabs?.installation?.fittersNotes}</div>
                 </div>
               )}
@@ -6503,15 +6669,14 @@ const FitterApp = ({fitterName,jobs,customers,setJobs,settings,onLogout}) => {
           {/* ── SERVICE CALL ── */}
           {activeTab==="servicecall"&&(
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
-              {/* Office notes */}
-              {job.tabs?.serviceCall?.notes&&(
+              {/* Office service call summary */}
+              {(job.tabs?.serviceCall?.notes||"").trim()?(
                 <div style={{background:"#FAF5FF",borderRadius:12,padding:16,border:`2px solid #C4B5FD`}}>
-                  <div style={{fontSize:11,fontWeight:700,color:"#6D28D9",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8}}>🔧 Service Call Notes from Office</div>
+                  <div style={{fontSize:11,fontWeight:700,color:"#6D28D9",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8}}>🔧 Office Service Call Summary</div>
                   <div style={{fontSize:14,color:"#4C1D95",lineHeight:1.7,whiteSpace:"pre-line"}}>{job.tabs.serviceCall.notes}</div>
                 </div>
-              )}
-              {!job.tabs?.serviceCall?.notes&&(
-                <div style={{background:C.white,borderRadius:12,padding:24,textAlign:"center",color:C.muted,fontSize:13,border:`1px solid ${C.border}`}}>No service call notes from office yet.</div>
+              ):(
+                <div style={{background:C.white,borderRadius:12,padding:24,textAlign:"center",color:C.muted,fontSize:13,border:`1px dashed ${C.border}`}}>No service call summary from office yet.</div>
               )}
               {/* Office photos */}
               {(job.tabs?.serviceCall?.officePhotos||[]).length>0&&(

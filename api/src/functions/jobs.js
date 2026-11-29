@@ -108,6 +108,32 @@ app.http('jobsUpdate', {
         body.tabs.installation.checkIns = before.tabs.installation.checkIns;
       }
 
+      // The two sides of the job's notes are each written by one side only. The office writes the
+      // Office Installation Summary (installation.fittersNotes) and the Office Service Call Summary
+      // (serviceCall.notes); the fitter writes their own installation notes (fitterInstallNotes).
+      // Every save sends the whole record, so without this a client holding an older copy would
+      // erase what the other side just typed — the same way a real check-out was lost. Whoever does
+      // not own a field never changes it: what is stored wins.
+      if (before?.tabs) {
+        body.tabs = body.tabs || {};
+        const keep = (section, field) => {
+          const prior = before.tabs[section]?.[field];
+          if (prior === undefined) {
+            if (body.tabs[section]) delete body.tabs[section][field];
+          } else {
+            body.tabs[section] = body.tabs[section] || {};
+            body.tabs[section][field] = prior;
+          }
+        };
+        const isOffice = auth.role === 'office' && auth.type !== 'fitter';
+        if (isOffice) {
+          keep('installation', 'fitterInstallNotes');
+        } else {
+          keep('installation', 'fittersNotes');
+          keep('serviceCall', 'notes');
+        }
+      }
+
       // Neither is an email's sent-status, for the same reason and with a worse consequence. The
       // reminder timer runs hourly and marks each install visit once its reminder has gone out; an
       // office client holding a copy from before that mark would clear it, and the next run would
