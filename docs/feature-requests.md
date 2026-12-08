@@ -129,6 +129,14 @@ A shared place for feature ideas, wherever they come from — the office, a fitt
 - **Not yet built: Phase 2, the actual Outlook add-in.** Everything above works only from inside GlazeStream. The add-in is real Microsoft deployment work (its own sign-in path, tested separately on desktop/web/mobile Outlook), which is exactly why it was built second, once the underlying task/email/stage-move logic was already proven.
 - **Verified before deploying**: 11 tests on the stage-advance guard, 9 on the chase-date/weekend-rounding math — both run against the actual shipped code, not a re-typed approximation.
 
+### BCC follow-up reminder — 📋 backlog, not started (logged 2026-12-08)
+- Requested by: office. BCC an address (e.g. `followup@visualglazing.co.uk`) on any email to a customer and the CRM raises a follow-up and reminds the office automatically. Works from phone, desktop or webmail with nothing to install.
+- **Confirmed**: default chase time **7 days**. Everything **customisable, in the same style as the Office Reminders section** (timing, working days, recipients, template, on/off).
+- **Proposed shape** (not yet mocked or approved): CRM checks that one mailbox, matches the customer by email address, creates the job's existing `kind:"followup"` task; when due it shows on the Dashboard and emails the reminder. Where the customer has several open jobs and there is no clear match, it waits on the Dashboard for someone to pick the job (see the job-matching rules in the original scoping below).
+- **Needs**: a new Microsoft 365 mailbox and CRM permission to read that mailbox only (Exchange application access policy).
+- **Still to decide**: who receives the reminder email; whether it replaces the planned Outlook add-in (Phase 2).
+- **Next step**: mock up before building, ideally alongside Office Reminders so the two share one settings design.
+
 *Original scoping (2026-09-24), superseded by the design above but kept for the job-matching problem it documents, which Phase 2 will need:*
 - Requested by: office — 2026-09-24. "We email a customer and want to make sure we follow up, so it would be great to flag for follow up and have that appear in the CRM dashboard."
 - **Matching rules — measured against the live data 2026-09-24, not guessed:**
