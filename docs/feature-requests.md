@@ -129,6 +129,15 @@ A shared place for feature ideas, wherever they come from — the office, a fitt
 - **Not yet built: Phase 2, the actual Outlook add-in.** Everything above works only from inside GlazeStream. The add-in is real Microsoft deployment work (its own sign-in path, tested separately on desktop/web/mobile Outlook), which is exactly why it was built second, once the underlying task/email/stage-move logic was already proven.
 - **Verified before deploying**: 11 tests on the stage-advance guard, 9 on the chase-date/weekend-rounding math — both run against the actual shipped code, not a re-typed approximation.
 
+### Supplier invoice forwarding (trims, sealants, ancillaries) — 🎨 mockup stage, not built (logged 2026-12-10)
+- Mockup (2026-12-10, awaiting feedback): https://claude.ai/artifact/MpbkudJjF4Z6zwo4aPtK9P
+- Requested by: office, to track ancillary spend per job. Suppliers are being asked to put job references on invoices. Office forwards the invoice to an address such as `invoices@glazestream.co.uk` and the CRM files it on the right job.
+- **Confirmed**: invoices are typically **PDFs**; the reference can match the **WindowCAD7 reference**; the invoice is **attached to the job AND its amount feeds job cost and margin**; **one invoice can cover several jobs**.
+- **Proposed**: read the PDF (supplier, invoice no., date, net, VAT, total, reference per line); match on WindowCAD7 reference only; anything unmatched or split waits in an "Unallocated invoices" list for a person to confirm; never guess. Dedupe on supplier + invoice number. Credit notes reduce cost. Store net and VAT separately.
+- **How cost works today**: margin = quote value + installation value minus `quoteCost` + `installationCost` (`totalQuoteCost`, `wonJobCost`). The Bills tab is files plus free text and counts towards nothing. Fitter-logged "Additional Materials Purchased" receipts are not in margin either.
+- **Still to decide**: are trims/sealants already allowed for in the quoted cost (risk of counting twice); margin on net or VAT-inclusive; whether fitter receipts count too.
+- **Needs**: a real mailbox plus permission to read it (same plumbing as the BCC follow-up reminder below; build once). For selling on: one address per firm, and Anthropic declared as sub-processor.
+
 ### BCC follow-up reminder — 📋 backlog, not started (logged 2026-12-08)
 - Requested by: office. BCC an address (e.g. `followup@visualglazing.co.uk`) on any email to a customer and the CRM raises a follow-up and reminds the office automatically. Works from phone, desktop or webmail with nothing to install.
 - **Confirmed**: default chase time **7 days**. Everything **customisable, in the same style as the Office Reminders section** (timing, working days, recipients, template, on/off).
